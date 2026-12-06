@@ -638,7 +638,7 @@ const spec = {
 maidrVegaLite.embed('#chart', spec, { id: 'barley-facet' });
 ```
 
-Each panel announces its facet value (e.g. "site: Crookston") or repeated field name as its title, and highlighting is scoped per panel — the adapter stamps each rendered facet cell with a `data-maidr-cell` attribute at bind time so selectors only ever match their own panel's marks. All selectors are additionally prefixed with the chart container's id (one is generated if the container has none), so several charts on one page — even two copies of the same spec — never highlight each other's elements.
+Each panel announces its facet value (e.g. "site: Crookston") or repeated field name as its title, and highlighting is scoped per panel — the adapter stamps each rendered facet cell with a `data-maidr-cell` attribute at bind time so selectors only ever match their own panel's marks. A schema converted on its own with `vegaLiteToMaidr(spec)`, which no bind pass stamps anything for, scopes each panel by its cell's place among the facet's cells instead, and they are outlined when the page draws the spec with `vegaEmbed`. All selectors are additionally prefixed with the chart container's id (one is generated if the container has none), so several charts on one page — even two copies of the same spec — never highlight each other's elements.
 
 Notes and current limitations:
 

@@ -65,6 +65,7 @@ import {
   describeFacet,
   describeRepeat,
   facetCellAttrValue,
+  facetCellPlace,
   facetCellScope,
   resolveDomainKeys,
   scopeSelector,
@@ -6562,10 +6563,19 @@ function buildConcatMaidr(
 // Faceted views (facet operator / encoding shorthand / wrapped facet)
 // ---------------------------------------------------------------------------
 
-/** One facet panel: dataset row filters plus the announced panel title. */
+/**
+ * One facet panel: dataset row filters plus the announced panel title.
+ *
+ * The slot is the panel's place among all the grid's cells in reading
+ * order, counting the (row, column) combinations a cross facet's data
+ * leaves empty, which Vega still renders a mark-less cell for — the cell
+ * group's children are the grid's cells, every one of them, so a selector
+ * naming a cell by its place has to count them too.
+ */
 interface FacetCellDef {
   filters: Array<[field: string, key: string]>;
   title: string;
+  slot: number;
 }
 
 /**
@@ -7059,9 +7069,10 @@ function buildFacetMaidr(
   if (descriptor.wrapChannel?.field) {
     const field = descriptor.wrapChannel.field;
     const keys = resolveDomainKeys(field, allRows, view, compiledName(names.facet, 'facet_domain'));
-    const cells = keys.map(key => ({
+    const cells = keys.map((key, slot) => ({
       filters: [[field, key]] as FacetCellDef['filters'],
       title: panelName(descriptor.wrapChannel, field, key),
+      slot,
     }));
     grid.push(...chunkIntoRows(cells, descriptor.columns));
   } else {
@@ -7087,9 +7098,9 @@ function buildFacetMaidr(
       }
     }
 
-    for (const rowKey of rowKeys) {
+    for (const [r, rowKey] of rowKeys.entries()) {
       const cellsInRow: FacetCellDef[] = [];
-      for (const colKey of colKeys) {
+      for (const [k, colKey] of colKeys.entries()) {
         if (rowField && colField && !combos.has(comboKey(rowKey, colKey))) {
           continue;
         }
@@ -7103,7 +7114,10 @@ function buildFacetMaidr(
           filters.push([colField, colKey]);
           titleParts.push(panelName(descriptor.columnChannel, colField, colKey));
         }
-        cellsInRow.push({ filters, title: titleParts.join(', ') });
+        // The place counts every column of the row, the combinations the
+        // data leaves empty as well: Vega renders a cell for each, so the
+        // rendered cell items are one per grid slot in reading order.
+        cellsInRow.push({ filters, title: titleParts.join(', '), slot: r * colKeys.length + k });
       }
       if (cellsInRow.length > 0) {
         grid.push(cellsInRow);
@@ -7132,7 +7146,15 @@ function buildFacetMaidr(
     const subplotRow: MaidrSubplot[] = [];
     for (let c = 0; c < grid[r].length; c++) {
       const cell = grid[r][c];
-      const scope = facetCellScope(facetCellAttrValue(id, r, c));
+      // A view's panels are scoped by the `data-maidr-cell` attribute the
+      // bind pass stamps onto the rendered cell, which is written only once
+      // `embed()` or `bindVegaLite()` runs. Without a view there is no bind
+      // pass, so that scope would match nothing and the panel would never be
+      // outlined (#1831); the cell's place names it instead, as the
+      // ridgeline conversion names its cells.
+      const scope = view === undefined
+        ? facetCellPlace(names.cellGroup, cell.slot)
+        : facetCellScope(facetCellAttrValue(id, r, c));
       // Each layer is read from this panel's rows of its dataset; a layer
       // whose rows don't cover this facet value (e.g. an annotation layer
       // with its own dataset covering only some cells) has none here and is

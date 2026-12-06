@@ -1,5 +1,5 @@
 import type { VegaLiteSpec, VegaView } from '@adapters/vegalite/types';
-import type { BarPoint, BoxPoint, ScatterPoint } from '@type/grammar';
+import type { BarPoint, BoxPoint, Maidr, ScatterPoint } from '@type/grammar';
 import { vegaLiteToMaidr } from '@adapters/vegalite/converters';
 import {
   buildCellDomMap,
@@ -11,6 +11,7 @@ import {
 } from '@adapters/vegalite/facets';
 import { TraceType } from '@type/grammar';
 import { JSDOM } from 'jsdom';
+import { makeView } from './fixtures/testView';
 
 const siteValues = [
   { site: 'A', variety: 'v1', yield: 10 },
@@ -167,16 +168,17 @@ describe('vega-Lite faceted conversion', () => {
     const dataC = cellC.layers[0].data as BarPoint[];
     expect(dataC).toEqual([{ x: 'v1', y: 12 }, { x: 'v2', y: 30 }]);
 
-    // Selectors are cell-scoped via the stamped attribute and target the
-    // facet child mark classes.
+    // Selectors are cell-scoped by the cell's place — no view means no bind
+    // pass to stamp a `data-maidr-cell` attribute — and target the facet
+    // child mark classes.
     const selectorA = cellA.layers[0].selectors as string;
-    expect(selectorA).toContain('g[data-maidr-cell="vl-chart-0-0"]');
+    expect(selectorA).toContain('g.mark-group.role-scope.cell > g:nth-child(1)');
     expect(selectorA).toContain('child_marks');
     const selectorC = cellC.layers[0].selectors as string;
-    expect(selectorC).toContain('g[data-maidr-cell="vl-chart-0-2"]');
+    expect(selectorC).toContain('g.mark-group.role-scope.cell > g:nth-child(3)');
 
     // Subplot selector points at the cell's background path.
-    expect(cellA.selector).toBe('g[data-maidr-cell="vl-chart-0-0"] > path.background');
+    expect(cellA.selector).toBe('g.mark-group.role-scope.cell > g:nth-child(1) > path.background');
 
     // Layer ids are unique across the whole figure.
     const ids = result.subplots.flat().flatMap(s => s.layers.map(l => l.id));
@@ -200,7 +202,7 @@ describe('vega-Lite faceted conversion', () => {
     // arrows matching screen direction (Vega SVGs have no axes_* ids).
     result.subplots.forEach((row, r) => {
       expect(row[0].selector)
-        .toBe(`g[data-maidr-cell="vl-chart-${r}-0"] > path.background`);
+        .toBe(`g.mark-group.role-scope.cell > g:nth-child(${r + 1}) > path.background`);
     });
   });
 
@@ -662,9 +664,13 @@ describe('stampFacetCells / buildCellDomMap (DOM)', () => {
     facet: { column: { field: 'site', type: 'nominal' } },
     spec: barChild,
   };
+  // The stamping pass runs against a schema converted with a view, as
+  // `bindVegaLite()` does: only that schema's panels are scoped by the
+  // `data-maidr-cell` attribute `stampFacetCells` writes.
+  const boundFacetMaidr = (): Maidr => vegaLiteToMaidr(facetSpec, makeView({}));
 
   it('stamps cells in DOM order and makes cell-scoped selectors resolve', () => {
-    const maidr = vegaLiteToMaidr(facetSpec);
+    const maidr = boundFacetMaidr();
     const { svg } = buildFacetDom(3, ['A', 'B', 'C']);
 
     stampFacetCells(svg, maidr);
@@ -692,7 +698,7 @@ describe('stampFacetCells / buildCellDomMap (DOM)', () => {
   });
 
   it('builds the per-layer cell root map after stamping', () => {
-    const maidr = vegaLiteToMaidr(facetSpec);
+    const maidr = boundFacetMaidr();
     const { svg } = buildFacetDom(3, ['A', 'B', 'C']);
     stampFacetCells(svg, maidr);
 
@@ -707,7 +713,7 @@ describe('stampFacetCells / buildCellDomMap (DOM)', () => {
   });
 
   it('skips mark-less cells rendered for empty cross-facet combinations', () => {
-    const maidr = vegaLiteToMaidr(facetSpec);
+    const maidr = boundFacetMaidr();
     // Four rendered cells, one of them empty (no role-mark group inside) —
     // Vega renders these for (row, column) combinations with no data.
     const { svg } = buildFacetDom(4, ['A', 'B', 'C'], { emptyCellAt: 1 });
@@ -723,7 +729,7 @@ describe('stampFacetCells / buildCellDomMap (DOM)', () => {
   });
 
   it('warns and skips stamping on a cell count mismatch', () => {
-    const maidr = vegaLiteToMaidr(facetSpec);
+    const maidr = boundFacetMaidr();
     const { svg } = buildFacetDom(2, ['A', 'B']); // one cell missing
     const warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => {});
     try {
@@ -737,7 +743,7 @@ describe('stampFacetCells / buildCellDomMap (DOM)', () => {
   });
 
   it('warns when header texts disagree with panel titles', () => {
-    const maidr = vegaLiteToMaidr(facetSpec);
+    const maidr = boundFacetMaidr();
     const { svg } = buildFacetDom(3, ['X', 'Y', 'Z']); // wrong headers
     const warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => {});
     try {
@@ -754,5 +760,116 @@ describe('stampFacetCells / buildCellDomMap (DOM)', () => {
     stampFacetCells(svg, singleView);
     expect(svg.querySelectorAll('[data-maidr-cell]')).toHaveLength(0);
     expect(buildCellDomMap(svg, singleView).size).toBe(0);
+  });
+});
+
+describe('a facet converted without a view outlines its panels by their cells' places', () => {
+  /**
+   * Build a minimal jsdom SVG mimicking Vega-Lite's faceted output for a
+   * scatter: `perCell` entries name how many points each cell's
+   * `mark-symbol` group draws, an entry of 0 a cell Vega renders with no
+   * marks (an empty cross-facet combination).
+   */
+  function buildScatterDom(perCell: number[]): { svg: SVGSVGElement } {
+    const cell = (points: number): string =>
+      `<g><path class="background"></path><g>${points > 0
+        ? `<g class="mark-symbol role-mark child_marks">${Array.from({ length: points }, () => '<path></path>').join('')}</g>`
+        : ''}</g></g>`;
+    const html = `<!DOCTYPE html><body><svg>`
+      + `<g class="mark-group role-frame root"><g><g>`
+      + `<g class="mark-group.role-scope cell">${perCell.map(cell).join('')}</g>`
+      + `</g></g></g>`
+      + `</svg></body>`;
+    const dom = new JSDOM(html);
+    const svg = dom.window.document.querySelector('svg') as unknown as SVGSVGElement;
+    return { svg };
+  }
+
+  const panelValues = [
+    { panel: 'one', x: 1, y: 2 },
+    { panel: 'one', x: 3, y: 4 },
+    { panel: 'two', x: 5, y: 6 },
+  ];
+  const pointChild: VegaLiteSpec = {
+    mark: 'point',
+    encoding: {
+      x: { field: 'x', type: 'quantitative' },
+      y: { field: 'y', type: 'quantitative' },
+    },
+  };
+
+  it('scopes a scatter panel by its cell\'s place, which nothing stamps', () => {
+    const spec: VegaLiteSpec = {
+      data: { values: panelValues },
+      facet: { column: { field: 'panel', type: 'nominal' } },
+      spec: pointChild,
+    };
+    const maidr = vegaLiteToMaidr(spec);
+    const { svg } = buildScatterDom([2, 1]);
+
+    expect(maidr.subplots).toHaveLength(1);
+    expect(maidr.subplots[0]).toHaveLength(2);
+    const [one, two] = maidr.subplots[0];
+    // Each panel's marks are named inside its own cell, by the cell's place
+    // among the cell group's children — never by the `data-maidr-cell`
+    // attribute the bind pass stamps.
+    expect(one.layers[0].selectors)
+      .toBe('g.mark-group.role-scope.cell > g:nth-child(1) g.mark-symbol.role-mark.child_marks path');
+    expect(two.layers[0].selectors)
+      .toBe('g.mark-group.role-scope.cell > g:nth-child(2) g.mark-symbol.role-mark.child_marks path');
+
+    // The selectors resolve against the rendered cells without any stamp.
+    const cellGroup = svg.querySelector('g.mark-group.role-scope.cell')!;
+    const cells = Array.from(cellGroup.children);
+    for (const [k, panel] of [one, two].entries()) {
+      const matched = svg.querySelectorAll(panel.layers[0].selectors as string);
+      expect(matched).toHaveLength(panelValues.filter(row => row.panel === ['one', 'two'][k]).length);
+      expect(cells[k].contains(matched[0])).toBe(true);
+      expect(cells[1 - k].contains(matched[0])).toBe(false);
+      // The subplot selector resolves to the same cell's background.
+      const background = svg.querySelector(panel.selector!);
+      expect(cells[k].contains(background!)).toBe(true);
+    }
+  });
+
+  it('counts the cells of empty cross-facet combinations in the places', () => {
+    // chard/leaf, kale/leaf and kale/stem have rows; chard/stem has none, but
+    // Vega still renders a cell for it, so the panel after it is that cell
+    // group's fourth child, not its third.
+    const spec: VegaLiteSpec = {
+      data: { values: [
+        { kind: 'kale', part: 'leaf', v: 1 },
+        { kind: 'kale', part: 'stem', v: 2 },
+        { kind: 'chard', part: 'leaf', v: 3 },
+      ] },
+      facet: {
+        row: { field: 'kind', type: 'nominal' },
+        column: { field: 'part', type: 'nominal' },
+      },
+      spec: pointChild,
+    };
+    const maidr = vegaLiteToMaidr(spec);
+    const { svg } = buildScatterDom([1, 0, 1, 1]);
+
+    // Grid reading order: chard/leaf, kale/leaf, kale/stem; chard/stem is
+    // rendered empty between chard/leaf and kale/leaf.
+    const flat = maidr.subplots.flat();
+    expect(flat.map(panel => panel.layers[0].title)).toEqual([
+      'kind: chard, part: leaf',
+      'kind: kale, part: leaf',
+      'kind: kale, part: stem',
+    ]);
+    expect(flat.map(panel => (panel.layers[0].selectors as string).match(/g:nth-child\((\d)\)/)![1]))
+      .toEqual(['1', '3', '4']);
+
+    const cellGroup = svg.querySelector('g.mark-group.role-scope.cell')!;
+    const cells = Array.from(cellGroup.children);
+    for (const panel of flat) {
+      const place = Number((panel.layers[0].selectors as string).match(/g:nth-child\((\d)\)/)![1]);
+      const matched = svg.querySelectorAll(panel.layers[0].selectors as string);
+      expect(matched).toHaveLength(1);
+      expect(cells[place - 1].contains(matched[0])).toBe(true);
+      expect(svg.querySelector(panel.selector!)).toBe(cells[place - 1].querySelector('path.background'));
+    }
   });
 });

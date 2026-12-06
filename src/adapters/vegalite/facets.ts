@@ -273,6 +273,31 @@ export function facetCellScope(attrValue: string): string {
 }
 
 /**
+ * CSS selector naming the `slot`-th rendered facet cell item, for a schema
+ * converted without a compiled view.
+ *
+ * The stamped scope above needs the bind-time pass
+ * {@link stampFacetCells} to have run, which only `embed()` and
+ * `bindVegaLite()` do. A schema converted on its own with
+ * `vegaLiteToMaidr()` — no view, so no bind pass to stamp anything — scopes
+ * each panel by its cell's place instead: Vega draws the cells as the cell
+ * group's direct children in reading order, so the panel's cell is that
+ * group's (`slot` + 1)-th child. Vega renders a cell for every grid slot,
+ * including the (row, column) combinations a cross facet's data leaves empty,
+ * which draw no marks of their own, so the slot counts every combination,
+ * not only the panels the converter reads. The ridgeline conversion names
+ * its cells the same way.
+ *
+ * @param cellGroup - The compiled name of the group whose items are the
+ * facet's panels: `cell`, after the facet's own name where it declares one
+ * @param slot - The cell's place among them, counting from 0
+ * @returns The selector
+ */
+export function facetCellPlace(cellGroup: string, slot: number): string {
+  return `g.mark-group.role-scope.${cellGroup} > g:nth-child(${slot + 1})`;
+}
+
+/**
  * Prefix every alternative in a (possibly comma-separated) selector with a
  * cell scope, so `a, b` becomes `<scope> a, <scope> b`. The adapter never
  * emits selectors containing commas inside a single alternative, so a

@@ -284,8 +284,8 @@ describe('a vega-lite scatter coloured by a field', () => {
     expect(b.layers.map(layer => layer.name)).toEqual(['setosa', 'versicolor']);
     // B's versicolor point is the second B draws, though the fifth row.
     expect(colourGroupPlaces(b.layers[1])).toEqual({
-      marks: 'g[data-maidr-cell="iris-0-1"] g.mark-symbol.role-mark.child_marks, '
-        + 'g[data-maidr-cell="iris-0-1"] g.mark-symbol.role-mark.child_layer_0_marks',
+      marks: 'g.mark-group.role-scope.cell > g:nth-child(2) g.mark-symbol.role-mark.child_marks, '
+        + 'g.mark-group.role-scope.cell > g:nth-child(2) g.mark-symbol.role-mark.child_layer_0_marks',
       element: 'path',
       positions: [1],
     });
